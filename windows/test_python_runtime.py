@@ -1,10 +1,14 @@
+import io
+import ntpath
+import os
 import shutil
 import sysconfig
 import tempfile
 import unittest
+from contextlib import chdir
 from pathlib import Path
 from textwrap import dedent
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 from zipfile import ZipFile
 
@@ -19,6 +23,7 @@ from python_runtime import (
     TEMP_CLEANUP_SIGNATURES,
     checked_tarfile,
     harden_python,
+    patched_sources,
     verify_archive,
     verify_python,
 )
@@ -160,6 +165,39 @@ class PythonRuntimePatchTest(unittest.TestCase):
             (stdlib / 'tempfile.py').write_bytes(b'not the tested runtime')
             with self.assertRaisesRegex(ValueError, 'differs from the ZIP'):
                 verify_archive(package, archive)
+
+    def test_tar_drive_relative_paths(self) -> None:
+        source = patched_sources(Path(sysconfig.get_path('stdlib')))['tarfile.py']
+        tarfile = ModuleType('hardened_tarfile')
+        exec(compile(source, 'hardened_tarfile.py', 'exec'), tarfile.__dict__)
+        destination = r'C:\outerdir\dest'
+        with patch.object(os, 'path', ntpath):
+            for name in ('C:escaped.txt', 'x/../C:escaped.txt'):
+                for extraction_filter in (tarfile.tar_filter, tarfile.data_filter):
+                    with self.subTest(name=name, filter=extraction_filter.__name__):
+                        with self.assertRaises(tarfile.AbsolutePathError):
+                            extraction_filter(tarfile.TarInfo(name), destination)
+            for target in ('C:escaped.txt', 'x/../C:escaped.txt', './C:escaped.txt'):
+                for kind in (tarfile.SYMTYPE, tarfile.LNKTYPE):
+                    member = tarfile.TarInfo('link')
+                    member.type, member.linkname = kind, target
+                    with self.subTest(target=target, kind=kind), self.assertRaises(tarfile.AbsoluteLinkError):
+                        tarfile.data_filter(member, destination)
+            member = tarfile.data_filter(tarfile.TarInfo('x/../C/benign.txt'), destination)
+            self.assertEqual(member.name.replace('\\', '/'), 'C/benign.txt')
+
+        if os.name == 'nt':
+            with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+                drive = os.path.splitdrive(os.getcwd())[0]
+                contents = io.BytesIO()
+                with tarfile.open(fileobj=contents, mode='w') as archive:
+                    archive.addfile(tarfile.TarInfo(f'{drive}escaped.txt'))
+                for extraction_filter in ('tar', 'data'):
+                    contents.seek(0)
+                    with self.subTest(filter=extraction_filter), tarfile.open(fileobj=contents) as archive:
+                        with self.assertRaises(tarfile.AbsolutePathError):
+                            archive.extractall('dest', filter=extraction_filter)
+                        self.assertFalse(os.path.lexists('escaped.txt'))
 
     def test_changed_tar_source_fails_before_writing_patches(self) -> None:
         original = Path(sysconfig.get_path('stdlib'))

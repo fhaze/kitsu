@@ -11,6 +11,7 @@ STDLIB_FIXES = {
     'CVE-2026-103995': 'Validate HTTP response lengths against the RFC 9112 grammar: https://github.com/python/cpython/pull/150752',
     'CVE-2026-16052': 'Validate cookie attribute separators before serialization: https://github.com/python/cpython/pull/161711',
     'CVE-2026-19552': 'Check hostnames when get_server_certificate verifies a certificate: https://github.com/python/cpython/pull/161507',
+    'CVE-2026-107784': 'Reject Windows drive-relative tarfile member names and link targets: https://github.com/python/cpython/pull/161334',
 }
 
 ARCHIVE_CLI_IMPORTS = {
@@ -246,6 +247,50 @@ TAR_DATA_DESTINATION = """            # A link member that resolves to the desti
                 raise OutsideDestinationError(member, target_path)
 """
 
+TAR_MEMBER_PATH = """\
+    if os.path.isabs(name):
+        # Path is absolute even after stripping.
+        # For example, 'C:/foo' on Windows.
+        raise AbsolutePathError(member)
+    # Ensure we stay in the destination
+    if '..' in name.replace(os.sep, '/').split('/'):
+        # Directories are created from the name as given, so a name that
+        # leaves the destination part-way through would create them
+        # outside it even if the resolved path stays inside.
+        normalized = os.path.normpath(name)
+        if normalized != name:
+            name = new_attrs['name'] = normalized
+"""
+TAR_MEMBER_PATH_FIXED = """\
+    # Ensure we stay in the destination
+    if '..' in name.replace(os.sep, '/').split('/'):
+        # Directories are created from the name as given, so a name that
+        # leaves the destination part-way through would create them
+        # outside it even if the resolved path stays inside.
+        normalized = os.path.normpath(name)
+        if normalized != name:
+            name = new_attrs['name'] = normalized
+    if os.path.isabs(name) or os.path.splitdrive(name)[0]:
+        # Path is absolute even after stripping, or has a drive.
+        # For example, 'C:/foo' or 'C:foo' on Windows.
+        # os.path.join() ignores a destination without a drive for 'C:foo'.
+        raise AbsolutePathError(member)
+"""
+TAR_LINK_PATH = """\
+            if os.path.isabs(member.linkname):
+                raise AbsoluteLinkError(member)
+            normalized = os.path.normpath(member.linkname)
+            if normalized != member.linkname:
+                new_attrs['linkname'] = normalized
+"""
+TAR_LINK_PATH_FIXED = """\
+            normalized = os.path.normpath(member.linkname)
+            if normalized != member.linkname:
+                new_attrs['linkname'] = normalized
+            if os.path.isabs(normalized) or os.path.splitdrive(normalized)[0]:
+                raise AbsoluteLinkError(member)
+"""
+
 
 def checked_tarfile(source: str) -> str:
     # Reviewed upstream fix in Python 3.14.10: preserve it without reapplying.
@@ -284,6 +329,8 @@ def patched_sources(stdlib: Path) -> dict[str, str]:
     tarfile = checked_tarfile((stdlib / 'tarfile.py').read_text(encoding='utf-8'))
     sources = {'poplib.py': poplib, 'tempfile.py': tempfile, 'tarfile.py': tarfile}
     for name, original, fixed in (
+        ('tarfile.py', TAR_MEMBER_PATH, TAR_MEMBER_PATH_FIXED),
+        ('tarfile.py', TAR_LINK_PATH, TAR_LINK_PATH_FIXED),
         ('imaplib.py', IMAP_STARTTLS, IMAP_STARTTLS_FIXED),
         ('http/cookiejar.py', COOKIE_EXPIRY, COOKIE_EXPIRY_FIXED),
         ('http/client.py', CONTENT_LENGTH, CONTENT_LENGTH_FIXED),
