@@ -5,9 +5,21 @@ from zipfile import ZipFile
 STDLIB_FIXES = {
     'CVE-2025-15367': 'Backported CPython POP3 control-character validation: https://github.com/python/cpython/commit/b234a2b67539f787e191d2ef19a7cbdce32874e7',
     'CVE-2026-12345': 'Replaced Windows TemporaryDirectory cleanup with kitten __remove_tree__, using Go >=1.26 handle-relative os.RemoveAll: https://go.dev/cl/661575',
+    'CVE-2026-115559': 'Verified upstream CPython 3.14.11 IMAP STARTTLS pre-TLS state discard in MSYS2 Python >= 3.14.11: https://github.com/python/cpython/pull/160370',
     'CVE-2026-115791': 'Use the CPython 3.14 archive CLI safe-path backport: https://github.com/python/cpython/pull/161706',
+    'CVE-2026-103995': 'Verified upstream CPython 3.14.11 HTTP response length validation in MSYS2 Python >= 3.14.11: https://github.com/python/cpython/pull/150752',
+    'CVE-2026-16052': 'Verified upstream CPython 3.14.11 cookie attribute separator validation in MSYS2 Python >= 3.14.11: https://github.com/python/cpython/pull/161711',
     'CVE-2026-19552': 'Check hostnames when get_server_certificate verifies a certificate: https://github.com/python/cpython/pull/161507',
+    'CVE-2026-107784': 'Verified upstream CPython 3.14.11 Windows drive-relative tarfile path rejection in MSYS2 Python >= 3.14.11: https://github.com/python/cpython/pull/161334',
 }
+
+UPSTREAM_STDLIB_CHECKS = (
+    ('imaplib.py', "if any(self._readbuf):\n                raise self.abort('unexpected data after STARTTLS response')\n"),
+    ('http/client.py', 'if length and not self.chunked and _is_legal_content_length(length):\n'),
+    ('http/client.py', 'if not _is_legal_chunk_size(line):\n'),
+    ('http/cookies.py', "if key != 'comment' and ';' in val_str:\n"),
+)
+UPSTREAM_STDLIB_FILES = tuple(dict.fromkeys(name for name, _ in UPSTREAM_STDLIB_CHECKS))
 
 ARCHIVE_CLI_IMPORTS = {
     'tarfile.py': 'def main():\n    import argparse\n',
@@ -181,9 +193,18 @@ def patched_sources(stdlib: Path) -> dict[str, str]:
     return sources
 
 
+def verify_upstream_stdlib(stdlib: Path) -> None:
+    for name, anchor in UPSTREAM_STDLIB_CHECKS:
+        source = (stdlib / name).read_text(encoding='utf-8')
+        if source.count(anchor) != 1:
+            raise ValueError(f'The MSYS2 {name} source changed; review the upstream CPython security fix')
+
+
 def harden_python(stdlib: Path) -> None:
     # CPython POP3 fix: https://github.com/python/cpython/commit/b234a2b67539f787e191d2ef19a7cbdce32874e7
-    for name, source in patched_sources(stdlib).items():
+    sources = patched_sources(stdlib)
+    verify_upstream_stdlib(stdlib)
+    for name, source in sources.items():
         (stdlib / name).write_text(source, encoding='utf-8', newline='\n')
 
 
@@ -192,6 +213,10 @@ def verify_python(package: Path, original_stdlib: Path) -> None:
     for name, expected in patched_sources(original_stdlib).items():
         if (stdlib / name).read_bytes() != expected.encode('utf-8'):
             raise ValueError(f'The shipped Python security backport was not verified: {name}')
+    verify_upstream_stdlib(original_stdlib)
+    for name in UPSTREAM_STDLIB_FILES:
+        if (stdlib / name).read_bytes() != (original_stdlib / name).read_bytes():
+            raise ValueError(f'The shipped upstream Python security fix was not verified: {name}')
     if not (package / 'bin/kitten.exe').is_file():
         raise ValueError('The native Windows cleanup helper is missing')
     from windows.python_ssl import verify
@@ -226,7 +251,7 @@ def verify_archive(package: Path, archive: Path) -> None:
             *(
                 f'lib/{stdlib.name}/{name}'
                 for stdlib in (package / 'lib').glob('python*')
-                for name in PATCHED_STDLIB_FILES
+                for name in (*PATCHED_STDLIB_FILES, *UPSTREAM_STDLIB_FILES)
             ),
         ]
         for stdlib in (package / 'lib').glob('python*'):

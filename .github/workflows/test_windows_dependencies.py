@@ -9,6 +9,7 @@ from typing import Any
 from windows_dependencies import read_fields, runtime_components, verify_scan_inputs
 
 from windows.python_runtime import STDLIB_FIXES
+from windows.python_security import UPSTREAM_FIXES
 
 
 class WindowsDependenciesTest(unittest.TestCase):
@@ -102,7 +103,7 @@ class WindowsDependenciesTest(unittest.TestCase):
             vex: dict[str, Any] = {
                 'statements': [
                     {'vulnerability': {'name': cve}, 'products': [{'@id': product}, {'@id': python_product}], 'status': 'fixed'}
-                    for cve in STDLIB_FIXES
+                    for cve in (*STDLIB_FIXES, *UPSTREAM_FIXES)
                 ]
             }
             verify_scan_inputs(archive, runtime, binaries, vex)

@@ -9,6 +9,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = ('_socket', '_hashlib')
+UPSTREAM_FIXES = {
+    'CVE-2026-116566': 'Verified upstream CPython 3.14.11 _socket getaddrinfo null-byte rejection in MSYS2 Python >= 3.14.11: https://github.com/python/cpython/commit/71a0b044789efe2583ff9b9e3d28528e9dd20f7f',
+}
 
 
 def require_vendor_runtime() -> None:

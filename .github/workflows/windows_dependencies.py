@@ -96,6 +96,7 @@ def runtime_components(package: Path, msys_root: Path, package_prefix: str) -> l
 
 
 def verify_scan_inputs(archive: Path, runtime: dict[str, Any], binaries: dict[str, Any], vex: dict[str, Any]) -> None:
+    from windows import python_security
     from windows.python_runtime import STDLIB_FIXES
 
     with archive.open('rb') as f:
@@ -106,7 +107,7 @@ def verify_scan_inputs(archive: Path, runtime: dict[str, Any], binaries: dict[st
         raise ValueError('The runtime inventory does not describe this ZIP')
     if binaries['source']['name'] != 'kitsu-windows' or binaries['source']['version'] != version:
         raise ValueError('The binary inventory does not describe this ZIP')
-    if {s['vulnerability']['name'] for s in vex['statements']} != set(STDLIB_FIXES):
+    if {s['vulnerability']['name'] for s in vex['statements']} != {*STDLIB_FIXES, *python_security.UPSTREAM_FIXES}:
         raise ValueError('Unexpected Python security attestations')
     python = next(c for c in runtime['components'] if c['name'] == 'python')
     vendor_version = re.fullmatch(r'3\.14\.(\d+)', python['version'])
@@ -139,6 +140,7 @@ def main() -> None:
         return
     package, output, archive = map(Path, sys.argv[1:])
     from windows.python_runtime import STDLIB_FIXES, sha256, verify_archive, verify_python
+    from windows.python_security import UPSTREAM_FIXES
 
     verify_python(package, Path(sysconfig.get_path('stdlib')))
     verify_archive(package, archive)
@@ -166,7 +168,7 @@ def main() -> None:
         + '\n',
         encoding='utf-8',
     )
-    fixes = dict(STDLIB_FIXES)
+    fixes = {**STDLIB_FIXES, **UPSTREAM_FIXES}
     vex = {
         '@context': 'https://openvex.dev/ns/v0.2.0',
         '@id': f'https://github.com/fhaze/kitsu/security/vex/{artifact_version}',
