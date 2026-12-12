@@ -152,7 +152,6 @@ class PythonRuntimePatchTest(unittest.TestCase):
                 extensions / '_ssl.test.pyd',
                 extensions / '_socket.test.pyd',
                 extensions / '_hashlib.test.pyd',
-                extensions / '_security-build.json',
             ):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b'tested')
@@ -222,6 +221,8 @@ class PythonRuntimePatchTest(unittest.TestCase):
         self.assertEqual(checked_tarfile(legacy), source)
         for changed in (
             source.replace('os.path.normpath(name) == os.curdir', 'False'),
+            source.replace('os.path.splitdrive(name)[0]', 'False'),
+            source.replace('os.path.splitdrive(normalized)[0]', 'False'),
             source + TAR_DESTINATION_FIXED,
             source + TAR_DATA_DESTINATION,
             legacy + TAR_DESTINATION_FIXED,
