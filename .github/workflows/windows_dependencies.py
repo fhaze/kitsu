@@ -73,19 +73,6 @@ def runtime_components(package: Path, msys_root: Path, package_prefix: str) -> l
         )
     if not any(component['name'] == 'python' for component in components):
         raise ValueError('The packaged MSYS2 Python runtime was not identified')
-    from windows import python_security
-
-    stdlib = package / 'lib/python3.14'
-    if (stdlib / 'lib-dynload' / python_security.METADATA).is_file():
-        python = next(c for c in components if c['name'] == 'python')
-        extensions = python_security.verify(stdlib)
-        python['properties'].extend(
-            {'name': 'kitty:packaged-file', 'value': p.relative_to(package).as_posix()} for p in extensions
-        )
-        python['properties'].extend([
-            {'name': 'kitty:python-security-source', 'value': python_security.SHA256},
-            {'name': 'kitty:python-security-recipe', 'value': python_security.recipe_sha256()},
-        ])
     fontconfig_info = package / 'bin/fontconfig-build.json'
     if fontconfig_info.is_file():
         info = json.loads(fontconfig_info.read_text(encoding='utf-8'))
@@ -120,12 +107,12 @@ def verify_scan_inputs(archive: Path, runtime: dict[str, Any], binaries: dict[st
         raise ValueError('The runtime inventory does not describe this ZIP')
     if binaries['source']['name'] != 'kitsu-windows' or binaries['source']['version'] != version:
         raise ValueError('The binary inventory does not describe this ZIP')
-    if {s['vulnerability']['name'] for s in vex['statements']} != {*STDLIB_FIXES, *python_security.FIXES}:
+    if {s['vulnerability']['name'] for s in vex['statements']} != {*STDLIB_FIXES, *python_security.UPSTREAM_FIXES}:
         raise ValueError('Unexpected Python security attestations')
     python = next(c for c in runtime['components'] if c['name'] == 'python')
     vendor_version = re.fullmatch(r'3\.14\.(\d+)', python['version'])
-    if vendor_version is None or int(vendor_version[1]) < 10:
-        raise ValueError('The inventory requires upstream-fixed MSYS2 Python >= 3.14.10')
+    if vendor_version is None or int(vendor_version[1]) < 11:
+        raise ValueError('The inventory requires upstream-fixed MSYS2 Python >= 3.14.11')
     python_product = f'pkg:generic/python@{python["version"]}?kitty_package={version}'
     if python['purl'] != python_product:
         raise ValueError('The Python identity is not restricted to this ZIP')
@@ -133,15 +120,9 @@ def verify_scan_inputs(archive: Path, runtime: dict[str, Any], binaries: dict[st
         if statement['status'] != 'fixed' or statement['products'] != [{'@id': product}, {'@id': python_product}]:
             raise ValueError('The security attestation is not restricted to this fixed ZIP')
     paths = {p['value'] for p in python['properties'] if p['name'] == 'kitty:packaged-file'}
-    if not any(p.startswith('lib/python3.14/lib-dynload/_ssl.') and p.endswith('.pyd') for p in paths):
-        raise ValueError('The fixed vendor SSL extension was not inventoried')
-    properties = {p['name']: p['value'] for p in python['properties'] if p['name'] != 'kitty:packaged-file'}
-    if (
-        properties.get('kitty:python-security-source') != python_security.SHA256
-        or properties.get('kitty:python-security-recipe') != python_security.recipe_sha256()
-        or any(not any(p.startswith(f'lib/python3.14/lib-dynload/{name}.') and p.endswith('.pyd') for p in paths) for name in python_security.MODULES)
-    ):
-        raise ValueError('The native Python security fixes were not inventoried with verified provenance')
+    for module in ('_ssl', '_socket', '_hashlib'):
+        if not any(p.startswith(f'lib/python3.14/lib-dynload/{module}.') and p.endswith('.pyd') for p in paths):
+            raise ValueError(f'The fixed vendor {module} extension was not inventoried')
     python_binaries = [c for c in binaries['artifacts'] if c['name'].lower() in ('python', 'cpython')]
     if not python_binaries:
         raise ValueError('The Python binaries were not identified')
@@ -159,7 +140,7 @@ def main() -> None:
         return
     package, output, archive = map(Path, sys.argv[1:])
     from windows.python_runtime import STDLIB_FIXES, sha256, verify_archive, verify_python
-    from windows.python_security import FIXES
+    from windows.python_security import UPSTREAM_FIXES
 
     verify_python(package, Path(sysconfig.get_path('stdlib')))
     verify_archive(package, archive)
@@ -187,10 +168,7 @@ def main() -> None:
         + '\n',
         encoding='utf-8',
     )
-    fixes = {
-        **STDLIB_FIXES,
-        **{cve: f'Compiled and regression-tested the CPython 3.14 native security backport: {url}' for cve, url in FIXES.items()},
-    }
+    fixes = {**STDLIB_FIXES, **UPSTREAM_FIXES}
     vex = {
         '@context': 'https://openvex.dev/ns/v0.2.0',
         '@id': f'https://github.com/fhaze/kitsu/security/vex/{artifact_version}',

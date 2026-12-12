@@ -21,6 +21,7 @@ from python_runtime import (
     TAR_DESTINATION_FIXED,
     TEMP_CLEANUP,
     TEMP_CLEANUP_SIGNATURES,
+    UPSTREAM_STDLIB_FILES,
     checked_tarfile,
     harden_python,
     patched_sources,
@@ -41,7 +42,7 @@ class PythonRuntimePatchTest(unittest.TestCase):
 
     def copy_runtime_sources(self, directory: Path) -> None:
         original = Path(sysconfig.get_path('stdlib'))
-        for name in PATCHED_STDLIB_FILES:
+        for name in (*PATCHED_STDLIB_FILES, *UPSTREAM_STDLIB_FILES):
             destination = directory / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(original / name, destination)
@@ -147,12 +148,11 @@ class PythonRuntimePatchTest(unittest.TestCase):
             extensions.mkdir()
             for path in (
                 package / 'bin/kitten.exe',
-                *(stdlib / name for name in PATCHED_STDLIB_FILES),
+                *(stdlib / name for name in (*PATCHED_STDLIB_FILES, *UPSTREAM_STDLIB_FILES)),
                 package / 'bin/libpython3.14.dll',
                 extensions / '_ssl.test.pyd',
                 extensions / '_socket.test.pyd',
                 extensions / '_hashlib.test.pyd',
-                extensions / '_security-build.json',
             ):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b'tested')
@@ -222,6 +222,8 @@ class PythonRuntimePatchTest(unittest.TestCase):
         self.assertEqual(checked_tarfile(legacy), source)
         for changed in (
             source.replace('os.path.normpath(name) == os.curdir', 'False'),
+            source.replace('os.path.splitdrive(name)[0]', 'False'),
+            source.replace('os.path.splitdrive(normalized)[0]', 'False'),
             source + TAR_DESTINATION_FIXED,
             source + TAR_DATA_DESTINATION,
             legacy + TAR_DESTINATION_FIXED,
